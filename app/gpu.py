@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import logging
 import os
 import subprocess
@@ -73,6 +74,7 @@ class GigaAMProfile:
     conservative_arena: bool = False  # не удваивать CUDA-арену на картах ≤ 6 ГБ
     gpu_name: str = ""
     vram_mb: int = 0
+    note: str = ""                  # диагностическая подсказка (например, нет onnxruntime-gpu)
 
     @property
     def description(self) -> str:
@@ -85,7 +87,7 @@ class GigaAMProfile:
         if self.device in ("dml", "coreml"):
             label = "DirectML GPU" if self.device == "dml" else "CoreML"
             return f"{label} · {prec}{batch}"
-        return f"CPU · {prec}"
+        return f"CPU · {prec}" + (f" ({self.note})" if self.note else "")
 
 
 # Профили GigaAM v4 под объём видеопамяти:
@@ -104,30 +106,54 @@ GIGAAM_VRAM_PROFILES: list[tuple[int, str | None, int, float, bool]] = [
 
 
 def prepare_cuda_libraries() -> list[Path]:
-    """Добавляет каталоги с cuDNN/cuBLAS из пакетов nvidia-* в поиск DLL."""
+    """Подготавливает CUDA/cuDNN-библиотеки из пакетов nvidia-* для ctranslate2 и onnxruntime."""
     global _prepared
     if _prepared:
         return []
     _prepared = True
 
-    if sys.platform != "win32":
-        return []
-
+    added: list[Path] = []
     try:
         import nvidia  # namespace-пакет, создаётся установкой nvidia-cudnn-cu12 и др.
     except ImportError:
         log.debug("Пакеты nvidia-* не установлены — пропускаю настройку путей CUDA")
         return []
 
-    added: list[Path] = []
-    for root in nvidia.__path__:
-        for lib in ("cudnn", "cublas", "cuda_runtime"):
-            bin_dir = Path(root) / lib / "bin"
-            if not bin_dir.is_dir():
+    if sys.platform == "win32":
+        for root in nvidia.__path__:
+            root_path = Path(root)
+            if not root_path.is_dir():
                 continue
-            os.add_dll_directory(str(bin_dir))
-            os.environ["PATH"] = f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"
-            added.append(bin_dir)
+            for sub in sorted(root_path.iterdir()):
+                bin_dir = sub / "bin"
+                if not bin_dir.is_dir():
+                    continue
+                os.add_dll_directory(str(bin_dir))
+                os.environ["PATH"] = f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"
+                added.append(bin_dir)
+    elif sys.platform.startswith("linux"):
+        # На Linux правка LD_LIBRARY_PATH внутри уже запущенного процесса не влияет на dlopen,
+        # но предзагрузка .so с RTLD_GLOBAL делает их видимыми для ctranslate2 и onnxruntime.
+        rtld_global = getattr(ctypes, "RTLD_GLOBAL", 0)
+        preload_order = (
+            ("cublas", "libcublasLt.so.12"),
+            ("cublas", "libcublas.so.12"),
+            ("cuda_runtime", "libcudart.so.12"),
+            ("cudnn", "libcudnn.so.9"),
+            ("cudnn", "libcudnn_ops.so.9"),
+            ("cudnn", "libcudnn_cnn.so.9"),
+        )
+        for root in nvidia.__path__:
+            root_path = Path(root)
+            for pkg, so_name in preload_order:
+                so_path = root_path / pkg / "lib" / so_name
+                if not so_path.is_file():
+                    continue
+                try:
+                    ctypes.CDLL(str(so_path), mode=rtld_global)
+                    added.append(so_path)
+                except OSError as exc:
+                    log.debug("Не удалось предзагрузить %s: %s", so_path, exc)
 
     if added:
         log.info("CUDA-библиотеки: %s", ", ".join(str(p) for p in added))
@@ -181,6 +207,13 @@ def _onnx_available_providers() -> set[str]:
     try:
         import onnxruntime as ort
 
+        # onnxruntime-gpu >= 1.20 подтягивает CUDA 12/cuDNN 9 DLL из pip-пакетов nvidia-*
+        preload = getattr(ort, "preload_dlls", None)
+        if callable(preload):
+            try:
+                preload()
+            except Exception as exc:  # noqa: BLE001
+                log.debug("onnxruntime.preload_dlls() завершился с предупреждением: %s", exc)
         return set(ort.get_available_providers())
     except Exception:  # noqa: BLE001
         return set()
@@ -214,6 +247,12 @@ def gigaam_profile() -> GigaAMProfile:
     use_coreml = settings.device is None and not use_cuda and not use_dml and "CoreMLExecutionProvider" in avail
 
     if use_cuda:
+        if "CUDAExecutionProvider" not in avail:
+            log.warning(
+                "Запрошен device=cuda для GigaAM, но CUDAExecutionProvider отсутствует в onnxruntime "
+                "(доступно: %s) — установи onnxruntime-gpu (run.bat --update / ./run.sh --update)",
+                sorted(avail),
+            )
         name, vram = query_gpu()
         auto_q, auto_batch, auto_max_s, conservative = _pick_gigaam(vram or 6_000)
         _gigaam_profile = GigaAMProfile(
@@ -243,6 +282,16 @@ def gigaam_profile() -> GigaAMProfile:
             max_speech_duration_s=settings.gigaam_max_speech_s or 20.0,
         )
     else:
+        note = ""
+        if settings.device != "cpu":
+            gpu_name, _vram = query_gpu()
+            if gpu_name:
+                note = "нет onnxruntime-gpu — запусти --update"
+                log.warning(
+                    "Обнаружена %s, но установлен CPU-only onnxruntime (провайдеры: %s). "
+                    "Для GPU в GigaAM обнови окружение: run.bat --update (Windows) или ./run.sh --update (Linux).",
+                    gpu_name, sorted(avail),
+                )
         # На CPU int8 ускоряет GigaAM в 2–3× почти без потери качества; батчинг не помогает.
         _gigaam_profile = GigaAMProfile(
             device="cpu",
@@ -250,6 +299,7 @@ def gigaam_profile() -> GigaAMProfile:
             quantization=_resolve_gigaam_quant("int8", settings.gigaam_quantization),
             batch_size=settings.gigaam_batch_size or 1,
             max_speech_duration_s=settings.gigaam_max_speech_s or 20.0,
+            note=note,
         )
 
     log.info(
@@ -293,6 +343,14 @@ def profile() -> Profile:
             vram_mb=vram,
         )
     else:
+        if settings.device != "cpu":
+            gpu_name, _vram = query_gpu()
+            if gpu_name:
+                log.warning(
+                    "Обнаружена %s, но ctranslate2 не видит CUDA — проверь драйвер NVIDIA (нужна поддержка CUDA 12) "
+                    "и пакеты nvidia-cublas-cu12 / nvidia-cudnn-cu12 (run.bat --update / ./run.sh --update).",
+                    gpu_name,
+                )
         # На CPU батчинг не помогает: он упирается не в загрузку ядер,
         # а в саму скорость вычислений.
         _profile = Profile(

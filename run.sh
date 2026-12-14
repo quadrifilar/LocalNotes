@@ -48,14 +48,27 @@ ensure_uv() {
 
 find_sys_python() {
     local cand
-    for cand in python3.12 python3.11 python3; do
+    for cand in python3.12 python3.11 python3.13 python3; do
         if command -v "$cand" >/dev/null 2>&1 && \
-           "$cand" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" >/dev/null 2>&1; then
+           "$cand" -c "import sys; raise SystemExit(0 if (3, 11) <= sys.version_info < (3, 14) else 1)" >/dev/null 2>&1; then
             echo "$cand"
             return 0
         fi
     done
     return 1
+}
+
+setup_onnx_gpu() {
+    # faster-whisper ставит CPU-only onnxruntime; на Linux с NVIDIA меняем на onnxruntime-gpu для GigaAM.
+    if [ "$(uname -s)" = "Linux" ] && command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
+        echo "=== Обнаружена NVIDIA GPU: включаю ONNX Runtime CUDA для GigaAM ==="
+        "$PYEXE" -m pip uninstall -y onnxruntime >/dev/null 2>&1 || true
+        if ! "$PYEXE" -m pip install --upgrade "onnxruntime-gpu[cuda,cudnn]>=1.19,<2" && \
+           ! "$PYEXE" -m pip install --upgrade "onnxruntime-gpu>=1.19,<2" nvidia-cuda-runtime-cu12 nvidia-cufft-cu12; then
+            echo "Предупреждение: не удалось поставить onnxruntime-gpu, возвращаю CPU onnxruntime."
+            "$PYEXE" -m pip install "onnxruntime>=1.19,<2"
+        fi
+    fi
 }
 
 if [ ! -x "$PYEXE" ]; then
@@ -72,11 +85,13 @@ if [ ! -x "$PYEXE" ]; then
     echo
     echo "=== Ставлю зависимости (~1 ГБ с CUDA-рантаймом на Linux x86_64) ==="
     "$PYEXE" -m pip install -r requirements.txt
+    setup_onnx_gpu
 fi
 
 if [ "${1:-}" = "--update" ]; then
     echo "=== Обновляю зависимости ==="
     "$PYEXE" -m pip install --upgrade -r requirements.txt
+    setup_onnx_gpu
 fi
 
 "$PYEXE" -m app.bootstrap || echo "Предупреждение: не удалось автоматически подготовить ffmpeg."

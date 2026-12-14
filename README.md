@@ -45,7 +45,7 @@
 ### Что происходит при первом запуске
 
 1. **Python 3.11+:** если подходящий системный Python уже установлен, используется он; иначе автоматически скачивается портативный `uv` (`bin/uv`) и изолированный Python 3.11 (`envs/python/`).
-2. **Зависимости:** создаётся `.venv` и ставятся пакеты из `requirements.txt` (~1 ГБ с CUDA-рантаймом на Windows / Linux x86_64).
+2. **Зависимости:** создаётся `.venv` и ставятся пакеты из `requirements.txt` (~1 ГБ с CUDA-рантаймом на Windows / Linux x86_64). Если обнаружена видеокарта NVIDIA, лаунчер автоматически заменяет CPU-версию `onnxruntime` на `onnxruntime-gpu` (на Windows без NVIDIA — на `onnxruntime-directml` для ускорения GigaAM на AMD/Intel).
 3. **ffmpeg и ffprobe:** если их нет в `bin/` и системном `PATH`, автоматически скачивается статическая сборка (на Windows — с `gyan.dev`, резерв — `BtbN/FFmpeg-Builds`; на Linux — `BtbN/FFmpeg-Builds`) и в `bin/` извлекаются только `ffmpeg` и `ffprobe`.
 4. **Модель Whisper:** после старта сервер автоматически скачивает `large-v3` (~3 ГБ) в кеш HuggingFace; прогресс виден баннером в интерфейсе, а файлы можно загружать сразу — они встанут в очередь.
 
@@ -364,7 +364,7 @@ PROXY_PASS=password
 - **`run.bat` сыплет обрывками строк `'...' is not recognized`** — `run.bat` намеренно хранится в чистом ASCII: `cmd.exe` ведёт байтовое смещение, и кириллица с `chcp` ломает парсер. Не добавляй не-ASCII символы в `.bat`-файлы.
 - **`CUDA out of memory`** — уменьши батч (`LOCALNOTES_BATCH_SIZE=4`), затем переключи точность на `LOCALNOTES_COMPUTE_TYPE=int8_float16`.
 - **Скачивание модели оборвалось** — оно продолжится с того же места при следующем запуске. Если кеш повреждён, удали нужную папку `models--Systran--faster-whisper-*` из кеша HuggingFace (`~/.cache/huggingface/hub` или `%USERPROFILE%\.cache\huggingface\hub`).
-- **В логе `CPU, int8 — распознавание будет медленным`** — CUDA не обнаружена. Проверь драйвер NVIDIA; если видеокарта не NVIDIA, перейди на `LOCALNOTES_MODEL=large-v3-turbo`.
+- **В логе `CPU, int8 — распознавание будет медленным` или `нет onnxruntime-gpu`** — для Whisper проверь драйвер NVIDIA (CUDA 12); для GigaAM на машине с GPU обнови окружение (`run.bat --update` / `./run.sh --update`), чтобы вместо CPU-пакета `onnxruntime` установился `onnxruntime-gpu` (или `onnxruntime-directml` на Windows без NVIDIA). Если видеокарта не NVIDIA, для Whisper лучше перейти на `GigaAM v4` или `LOCALNOTES_MODEL=large-v3-turbo`.
 - **`WinError 10054` / обрыв соединения с OpenRouter** — запусти `python -m app.check_openrouter`: утилита покажет маршрут («через прокси» или «НАПРЯМУЮ») и проверит авторизацию прокси и ключ.
 
 ---
