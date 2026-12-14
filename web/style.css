@@ -244,9 +244,19 @@ button.primary:disabled { opacity: .55; cursor: default; filter: none; }
 .progress.hidden { display: none; }
 .progress-bar { height: 100%; width: 0; background: var(--accent); transition: width .3s ease; }
 
-.job-message { margin-top: 8px; color: var(--muted); font-size: 13px; }
+.job-status-row {
+  margin-top: 8px;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.job-status-row:has(.job-message:empty):has(.job-timing:empty) { display: none; }
+.job-message { color: var(--muted); font-size: 13px; }
+.job-timing { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .job-error { margin-top: 8px; color: var(--err); font-size: 13px; }
-.job-error:empty, .job-message:empty { display: none; }
+.job-error:empty, .job-message:empty, .job-timing:empty { display: none; }
 
 .job-actions { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 8px; }
 .job-actions:empty { display: none; }

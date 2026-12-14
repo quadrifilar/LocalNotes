@@ -67,6 +67,7 @@ STAGE_LABELS = {
 
 _queue: asyncio.Queue[str] = asyncio.Queue()
 _subscribers: dict[str, set[asyncio.Queue]] = {}
+_live_timing: dict[str, dict[str, Any]] = {}
 _worker_task: asyncio.Task | None = None
 
 
@@ -106,6 +107,18 @@ def snapshot(job_id: str) -> dict[str, Any] | None:
     job["stage_label"] = STAGE_LABELS.get(job["stage"], job["stage"])
     job["files"] = list_artifacts(job)
     job["output_folder"] = str(output_dir(job))
+    live = _live_timing.get(job_id)
+    if live and job["status"] == "running":
+        now = time.monotonic()
+        eta = live.get("eta")
+        if eta is not None and live.get("eta_at") is not None:
+            eta = max(0.0, eta - (now - live["eta_at"]))
+        job["timing"] = {
+            "elapsed": round(max(0.0, now - live["job_started"]), 1),
+            "stage_elapsed": round(max(0.0, now - live["stage_started"]), 1),
+            "stage_progress": round(live.get("stage_fraction", 0.0), 4),
+            "eta": round(eta, 1) if eta is not None else None,
+        }
     return job
 
 
@@ -208,7 +221,7 @@ def list_artifacts(job: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 class _Reporter:
-    """Считает общий прогресс по стадиям и троттлит обновления."""
+    """Считает общий прогресс по стадиям, время/ETA и троттлит обновления."""
 
     def __init__(self, job_id: str, weights: list[tuple[str, float]] | None = None) -> None:
         self.job_id = job_id
@@ -218,6 +231,21 @@ class _Reporter:
         self.weight = 0.0
         self._last_publish = 0.0
         self._last_value = -1.0
+        now = time.monotonic()
+        self._job_started = now
+        self._stage_started = now
+        self._work_started: float | None = None
+        self._eta: float | None = None
+        self._eta_at: float | None = None
+
+    def _sync_timing(self, stage_fraction: float) -> None:
+        _live_timing[self.job_id] = {
+            "job_started": self._job_started,
+            "stage_started": self._stage_started,
+            "stage_fraction": stage_fraction,
+            "eta": self._eta,
+            "eta_at": self._eta_at,
+        }
 
     def start_stage(self, stage: str, message: str = "") -> None:
         names = [n for n, _ in self.weights]
@@ -225,6 +253,12 @@ class _Reporter:
         self.base = sum(w for _n, w in self.weights[:idx])
         self.weight = dict(self.weights).get(stage, 0.0)
         self.stage = stage
+        self._stage_started = time.monotonic()
+        self._work_started = None
+        self._eta = None
+        self._eta_at = None
+        self._last_value = -1.0
+        self._sync_timing(0.0)
         db.update_job(
             self.job_id, status="running", stage=stage, progress=self.base,
             message=message or STAGE_LABELS.get(stage, stage),
@@ -232,8 +266,38 @@ class _Reporter:
         self._emit(self.base, message or STAGE_LABELS.get(stage, stage), force=True)
 
     def stage_progress(self, fraction: float) -> None:
-        value = self.base + self.weight * max(0.0, min(fraction, 1.0))
+        frac = max(0.0, min(fraction, 1.0))
+        value = self.base + self.weight * frac
         now = time.monotonic()
+
+        if frac == 0.0:
+            # Сигнал от движка: модель загружена, начинается само распознавание.
+            self._work_started = now
+            self._eta = None
+            self._eta_at = None
+            self._sync_timing(0.0)
+            label = STAGE_LABELS.get(self.stage, self.stage)
+            db.update_job(self.job_id, progress=value, message=label)
+            self._emit(value, label, force=True)
+            return
+
+        if self._work_started is None:
+            self._work_started = self._stage_started
+
+        work_elapsed = now - self._work_started
+        if 0.015 <= frac < 1.0 and work_elapsed >= 1.0:
+            raw_eta = work_elapsed * (1.0 - frac) / frac
+            if self._eta is not None and self._eta_at is not None:
+                decayed = max(0.0, self._eta - (now - self._eta_at))
+                self._eta = 0.4 * raw_eta + 0.6 * decayed
+            else:
+                self._eta = raw_eta
+            self._eta_at = now
+        elif frac >= 1.0:
+            self._eta = 0.0
+            self._eta_at = now
+
+        self._sync_timing(frac)
         if value - self._last_value < 0.005 and now - self._last_publish < 1.0:
             return
         self._last_value = value
@@ -247,7 +311,11 @@ class _Reporter:
         self._emit(None, message, force=True)
 
     def finish(self, note: str = "", **fields: Any) -> None:
-        text = STAGE_LABELS["done"] + (f" · {note}" if note else "")
+        elapsed = time.monotonic() - self._job_started
+        _live_timing.pop(self.job_id, None)
+        dur_note = f"за {notes.tc(elapsed)}" if elapsed >= 1.0 else ""
+        parts = [p for p in (dur_note, note) if p]
+        text = STAGE_LABELS["done"] + (f" · {' · '.join(parts)}" if parts else "")
         db.update_job(
             self.job_id, status="done", stage="done", progress=1.0,
             message=text, error=None, **fields,
@@ -255,6 +323,7 @@ class _Reporter:
         self._emit(1.0, text, force=True)
 
     def fail(self, error: str) -> None:
+        _live_timing.pop(self.job_id, None)
         db.update_job(
             self.job_id, status="failed", stage="failed",
             message=STAGE_LABELS["failed"], error=error,

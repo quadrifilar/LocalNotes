@@ -8,6 +8,7 @@ const template = document.getElementById('job-template');
 
 const cards = new Map();   // jobId -> element
 const streams = new Map(); // jobId -> EventSource
+const liveTimers = new Map(); // jobId -> { receivedAt, elapsed, eta, pct }
 
 const FILE_LABELS = { md: 'Конспект MD', html: 'Конспект HTML', 'summary.md': 'AI-конспект MD', 'summary.html': 'AI-конспект HTML', 'slides.pdf': 'Слайды PDF', 'slides.zip': 'Слайды ZIP', 'slides.json': 'Слайды JSON', bundle: 'Всё архивом (ZIP)' };
 const optEngine = document.getElementById('opt-engine');
@@ -90,6 +91,40 @@ function cardFor(jobId) {
   return card;
 }
 
+function formatClock(seconds) {
+  if (seconds == null || !Number.isFinite(seconds)) return '';
+  const total = Math.max(0, Math.round(seconds));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
+function renderTimingEl(card, state) {
+  const el = card.querySelector('.job-timing');
+  if (!el) return;
+  if (!state) { el.textContent = ''; return; }
+  const dt = (Date.now() - state.receivedAt) / 1000;
+  const elapsed = state.elapsed + dt;
+  const parts = [];
+  if (state.pct != null) parts.push(`${state.pct}%`);
+  parts.push(`прошло ${formatClock(elapsed)}`);
+  if (state.eta != null && state.eta > 0.5) {
+    const rem = Math.max(0, state.eta - dt);
+    parts.push(`осталось ~${formatClock(rem)}`);
+  }
+  el.textContent = parts.join(' · ');
+}
+
+setInterval(() => {
+  for (const [jobId, state] of liveTimers) {
+    const card = cards.get(jobId);
+    if (!card) { liveTimers.delete(jobId); continue; }
+    renderTimingEl(card, state);
+  }
+}, 1000);
+
 function render(job) {
   const card = cardFor(job.id);
   const meta = [formatSize(job.size_bytes), formatDuration(job.duration)]
@@ -105,13 +140,28 @@ function render(job) {
   badge.textContent = job.stage_label || job.stage;
   badge.className = `badge ${job.status}`;
 
+  const pct = Math.round((job.progress || 0) * 100);
   const progress = card.querySelector('.progress');
   const bar = card.querySelector('.progress-bar');
-  bar.style.width = `${Math.round((job.progress || 0) * 100)}%`;
+  bar.style.width = `${pct}%`;
   progress.classList.toggle('hidden', isTerminal(job));
 
   const message = card.querySelector('.job-message');
   message.textContent = job.status === 'done' ? (job.message || '').replace(/^Готово\s*·?\s*/, '') : (job.message || '');
+
+  if (job.status === 'running' && job.timing) {
+    const state = {
+      receivedAt: Date.now(),
+      elapsed: Number(job.timing.elapsed) || 0,
+      eta: job.timing.eta != null ? Number(job.timing.eta) : null,
+      pct,
+    };
+    liveTimers.set(job.id, state);
+    renderTimingEl(card, state);
+  } else {
+    liveTimers.delete(job.id);
+    renderTimingEl(card, null);
+  }
 
   card.querySelector('.job-error').textContent = job.error || '';
 
@@ -231,6 +281,7 @@ async function deleteJob(jobId) {
   await fetch(`/api/jobs/${jobId}`, { method: 'DELETE' });
   streams.get(jobId)?.close();
   streams.delete(jobId);
+  liveTimers.delete(jobId);
   cards.get(jobId)?.remove();
   cards.delete(jobId);
   if (cards.size === 0) emptyEl.classList.remove('hidden');

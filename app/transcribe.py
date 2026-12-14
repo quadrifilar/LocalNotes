@@ -307,6 +307,8 @@ def _transcribe_whisper(
     on_progress: ProgressCallback | None = None,
 ) -> dict:
     engine, current = load_model()
+    if on_progress:
+        on_progress(0.0)
 
     options = {
         "language": settings.language or None,
@@ -431,18 +433,18 @@ def _transcribe_gigaam_bucketed(
 
     ordered = sorted(chunks, key=lambda c: len(c[2]), reverse=True)
     recognized: list[tuple[float, float, str]] = []
-    total_chunks = len(ordered)
-    done = 0
+    total_audio_s = sum(max(e - s, 0.1) for s, e, _ in ordered) or 1.0
+    done_audio_s = 0.0
 
-    for i in range(0, total_chunks, batch_size):
+    for i in range(0, len(ordered), batch_size):
         batch = ordered[i:i + batch_size]
         texts = _recognize_batch(raw_model, [c[2] for c in batch], sample_rate)
         for (start, end, _wav), text in zip(batch, texts):
             if text:
                 recognized.append((start, end, text))
-        done += len(batch)
+            done_audio_s += max(end - start, 0.1)
         if on_progress:
-            on_progress(min(done / total_chunks, 0.99))
+            on_progress(min(done_audio_s / total_audio_s, 0.99))
 
     recognized.sort(key=lambda item: item[0])
     return [Segment(id=idx, start=s, end=e, text=t) for idx, (s, e, t) in enumerate(recognized)]
@@ -465,6 +467,8 @@ def _transcribe_gigaam(
     if prof.batch_size > 1:
         chunks = _vad_chunks(audio, settings.sample_rate, prof.max_speech_duration_s)
         if chunks is not None:
+            if on_progress:
+                on_progress(0.0)
             try:
                 segments = _transcribe_gigaam_bucketed(
                     raw_model, chunks, settings.sample_rate, prof.batch_size, on_progress
@@ -474,6 +478,8 @@ def _transcribe_gigaam(
                 segments = None
 
     if segments is None:
+        if on_progress:
+            on_progress(0.0)
         try:
             raw_iter = pipeline.recognize(audio, sample_rate=settings.sample_rate)
         except TypeError:
