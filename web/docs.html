@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LocalNotes — документы</title>
+  <link rel="stylesheet" href="/style.css?v=3">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>📄</text></svg>">
+</head>
+<body>
+  <header class="topbar">
+    <h1>LocalNotes</h1>
+    <nav class="topnav"><a href="/">Видео</a><a class="active" href="/docs.html">Документы</a></nav>
+    <span id="status-info" class="system-info">…</span>
+  </header>
+
+  <main>
+    <div id="banner" class="banner hidden"></div>
+
+    <section class="panel">
+      <label id="dropzone" class="dropzone" for="file-input">
+        <input id="file-input" type="file" accept="application/pdf,.pdf" multiple hidden>
+        <div class="dropzone-icon">⬇</div>
+        <div class="dropzone-title">Перетащи PDF (отчёты, статьи, сканы)</div>
+        <div class="dropzone-hint">Marker переведёт в Markdown с формулами LaTeX и таблицами</div>
+      </label>
+
+      <div class="options">
+        <label><input id="opt-check" type="checkbox"> проверить страницы</label>
+        <label title="DeepSeek видит только текст и текстовый слой; остальные режимы видят ещё и картинку страницы">чем <select id="opt-engine">
+          <option value="deepseek">DeepSeek (текст + слой)</option>
+          <option value="deepseek_vl">DeepSeek Flash (по картинке страницы)</option>
+          <option value="qwen">Qwen3.8 Flash (по картинке страницы)</option>
+          <option value="custom">Свой OpenAI-API (GigaChat Omni / SGLang / Ollama)</option></select></label>
+        <label><input id="opt-brief" type="checkbox" checked> справка о документе перед проверкой</label>
+        <label><input id="opt-ocr" type="checkbox"> принудительный OCR (для плохих сканов)</label>
+        <label title="Анализ страниц PDF: для каждой страницы выбирается режим Marker, а зациклившиеся страницы распознаются повторно"><input id="opt-plan" type="checkbox" checked> автоподбор режима по страницам</label>
+        <label title="Необязательно: свой план режимов по страницам (см. README)">свой план <input id="plan-input" type="file" accept="application/json,.json"></label>
+        <label>языки OCR <input id="opt-langs" type="text" size="8" placeholder="en,ru" spellcheck="false"></label>
+      </div>
+      <p class="notice" id="privacy" hidden>
+        <span id="privacy-ds">При проверке <b>текст страниц и их текстовый слой уходят на серверы DeepSeek</b> (внешний сервис). Картинки страниц не отправляются.</span>
+        <span id="privacy-dsv" hidden>При проверке <b>картинки всех страниц, их текст и текстовый слой уходят на серверы DeepSeek</b> (внешний сервис, модель deepseek-flash; около $0,003 за страницу).</span>
+        <span id="privacy-qwen" hidden>При проверке <b>картинки всех страниц, их текст и текстовый слой уходят в OpenRouter</b> (внешний сервис, модель Qwen3.8 Flash; около $0,001 за страницу).</span>
+        <span id="privacy-custom" hidden>При проверке <b>картинки всех страниц, их текст и текстовый слой отправляются на указанный OpenAI-совместимый сервер</b> (например, GigaChat 3.5 Omni на SGLang / Cloud.ru или локальный Ollama/vLLM).</span>
+        Не включай проверку на внешние серверы для конфиденциальных документов.
+      </p>
+
+      <details style="margin-top:12px">
+        <summary class="field-label" style="cursor:pointer">Ключ DeepSeek API</summary>
+        <div class="keyrow">
+          <input id="key-input" type="password" placeholder="sk-…" autocomplete="off" spellcheck="false">
+          <button id="key-save" class="ghost">Сохранить</button>
+          <button id="key-clear" class="ghost">Удалить</button>
+        </div>
+        <p class="field-hint">Ключ записывается в файл <code class="keys-file">keys.env</code> в домашней папке (вне папки проекта) и не показывается обратно.
+          Либо задай переменную окружения <code>DEEPSEEK_API_KEY</code> — она главнее файла.</p>
+      </details>
+
+      <details style="margin-top:12px">
+        <summary class="field-label" style="cursor:pointer">Ключ OpenRouter API (для проверки Qwen)</summary>
+        <div class="keyrow">
+          <input id="or-key-input" type="password" placeholder="sk-or-…" autocomplete="off" spellcheck="false">
+          <button id="or-key-save" class="ghost">Сохранить</button>
+          <button id="or-key-clear" class="ghost">Удалить</button>
+        </div>
+        <p class="field-hint">Хранится в том же файле (<code class="keys-file">keys.env</code>) и не показывается обратно. Либо задай переменную окружения <code>OPENROUTER_API_KEY</code>.</p>
+      </details>
+
+      <details style="margin-top:12px">
+        <summary class="field-label" style="cursor:pointer">Свой OpenAI-совместимый API (GigaChat Omni / SGLang / Cloud.ru / Ollama)</summary>
+        <div class="keyrow">
+          <input id="custom-url" type="text" placeholder="URL: https://…/v1 или http://localhost:30000/v1" autocomplete="off" spellcheck="false">
+        </div>
+        <div class="keyrow">
+          <input id="custom-model" type="text" placeholder="Модель: ai-sage/GigaChat3.5-Omni-432B-A28B" autocomplete="off" spellcheck="false">
+          <input id="custom-name" type="text" placeholder="Подпись (опц., напр. GigaChat Omni)" autocomplete="off" spellcheck="false" style="max-width:220px">
+        </div>
+        <div class="keyrow">
+          <input id="custom-key" type="password" placeholder="API-ключ (необязательно для локального сервера)" autocomplete="off" spellcheck="false">
+          <button id="custom-save" class="ghost">Сохранить</button>
+          <button id="custom-clear" class="ghost">Очистить</button>
+        </div>
+        <p class="field-hint">Подходит для любых OpenAI-совместимых VLM/LLM без прокси. Используется и для проверки PDF, и для AI-конспектов видео. Настройки хранятся в <code class="keys-file">keys.env</code> (либо через <code>DOCS_CUSTOM_URL</code>, <code>DOCS_CUSTOM_MODEL</code>, <code>DOCS_CUSTOM_API_KEY</code>).</p>
+      </details>
+    </section>
+
+    <section id="docs" class="jobs"></section>
+    <p id="empty" class="empty">Пока ничего не обработано.</p>
+  </main>
+  <script src="/docs.js?v=6"></script>
+</body>
+</html>

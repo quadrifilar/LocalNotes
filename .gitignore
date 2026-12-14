@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+envs/
+
+# Runtime data & local binaries
+bin/
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Secrets & local config
+.env
+*.env
+keys.env
+proxy.env
+docs_settings.json
+
+# Editors, AI tools & OS
+.claude/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini

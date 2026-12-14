@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LocalNotes — конспекты видео</title>
+  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14' font-size='14'>📝</text></svg>">
+</head>
+<body>
+  <header class="topbar">
+    <h1>LocalNotes</h1>
+    <nav class="topnav"><a class="active" href="/">Видео</a><a href="/docs.html">Документы</a></nav>
+    <span id="system-info" class="system-info">…</span>
+  </header>
+
+  <main>
+    <div id="model-banner" class="banner hidden"></div>
+
+    <section class="panel slides-opts">
+      <div class="options" style="margin-top:0;margin-bottom:10px">
+        <label>распознавание речи
+          <select id="opt-engine">
+            <option value="whisper">Whisper (многоязычный)</option>
+            <option value="gigaam">GigaAM v4 (RU/EN, быстрый, ~500 МБ)</option>
+          </select>
+        </label>
+      </div>
+      <label class="check"><input id="opt-slides" type="checkbox"> <b>Видео с презентацией</b>: вытащить слайды и добавить их в конспект</label>
+      <div id="slides-extra" class="options hidden">
+        <label>чувствительность смены слайда
+          <select id="opt-sens"><option value="low">низкая (мало слайдов)</option><option value="normal" selected>обычная</option><option value="high">высокая (больше слайдов)</option></select></label>
+        <label>слайд не короче <input id="opt-minsec" type="number" min="1" max="60" step="1" value="3" style="width:4rem"> с</label>
+      </div>
+      <p class="field-hint">Итог: <code>.md</code> и самодостаточный <code>.html</code> (слайды + текст по слайдам), <code>.slides.pdf</code> и <code>.slides.zip</code> со слайдами. Слайды ищутся по смене картинки, камера докладчика на весь экран может дать лишние кадры.</p>
+
+      <hr style="border:none;border-top:1px solid var(--border);margin:14px 0">
+      <label class="check"><input id="opt-summarize" type="checkbox"> <b>Собрать умный конспект (AI)</b>: структура, тезисы, формулы со слайдов и таймкоды</label>
+      <div id="summary-extra" class="options hidden">
+        <label>модель
+          <select id="opt-sum-provider">
+            <option value="deepseek">DeepSeek (по тексту)</option>
+            <option value="deepseek_vl">DeepSeek Flash (текст + слайды)</option>
+            <option value="qwen">Qwen3.8 Flash / OpenRouter (текст + слайды)</option>
+            <option value="custom">Свой OpenAI-API (GigaChat Omni / SGLang / Ollama)</option>
+          </select>
+        </label>
+        <label>формат
+          <select id="opt-sum-preset">
+            <option value="lecture" selected>Конспект лекции</option>
+            <option value="brief">Краткое содержание</option>
+            <option value="howto">Пошаговая инструкция</option>
+            <option value="quotes">Тезисы и цитаты</option>
+          </select>
+        </label>
+      </div>
+      <p id="summary-hint" class="notice hidden">
+        Расшифровка (и картинки слайдов в vision-режимах) отправляется в выбранный AI-сервис. Ключи и URL своего API (например, GigaChat Omni) задаются во вкладке <a href="/docs.html">Документы</a>. Результат: <code>.summary.md</code> и <code>.summary.html</code>.
+      </p>
+    </section>
+
+    <nav class="tabs">
+      <button class="tab active" data-mode="file">Отдельные файлы</button>
+      <button class="tab" data-mode="folder">Папка целиком</button>
+    </nav>
+
+    <section id="mode-file">
+      <label id="dropzone" class="dropzone" for="file-input">
+        <input id="file-input" type="file" accept="video/*,audio/*" multiple hidden>
+        <div class="dropzone-icon">⬇</div>
+        <div class="dropzone-title">Перетащи сюда видео или аудио</div>
+        <div class="dropzone-hint">либо нажми, чтобы выбрать файл</div>
+      </label>
+    </section>
+
+    <section id="mode-folder" class="panel hidden">
+      <label class="field">
+        <span class="field-label">Путь к папке на этом компьютере</span>
+        <input id="folder-path" type="text" placeholder="D:\Лекции" spellcheck="false">
+      </label>
+
+      <div class="options">
+        <label><input id="opt-recursive" type="checkbox" checked> включая вложенные папки</label>
+        <label><input id="opt-overwrite" type="checkbox"> перезаписывать готовые конспекты</label>
+      </div>
+
+      <div class="panel-actions">
+        <button id="btn-scan" class="primary">Найти видео</button>
+        <button id="btn-start" class="primary hidden">Обработать</button>
+      </div>
+
+      <div id="scan-result" class="scan-result"></div>
+      <p class="field-hint">
+        Файлы никуда не копируются: сервис читает их по месту и кладёт
+        <code>.txt</code>, <code>.srt</code> и <code>.json</code> рядом с каждым видео.
+      </p>
+    </section>
+
+    <div id="batch-bar" class="batch-bar hidden"></div>
+
+    <section id="jobs" class="jobs"></section>
+    <p id="empty" class="empty">Пока ничего не обработано.</p>
+  </main>
+
+  <template id="job-template">
+    <article class="job">
+      <div class="job-head">
+        <div class="job-title">
+          <span class="job-name"></span>
+          <span class="job-meta"></span>
+        </div>
+        <span class="badge"></span>
+      </div>
+      <div class="progress"><div class="progress-bar"></div></div>
+      <div class="job-message"></div>
+      <div class="job-error"></div>
+      <div class="job-actions"></div>
+    </article>
+  </template>
+
+  <script src="/app.js"></script>
+</body>
+</html>
