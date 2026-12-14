@@ -541,9 +541,12 @@ function renderModelStatus(info) {
 }
 
 function renderSystemHeader(info) {
-  const isGiga = optEngine.value === 'gigaam';
+  const eng = optEngine.value;
+  const isGiga = eng === 'gigaam' || eng === 'gigaam_ctc';
   const desc = isGiga && info.gigaam_profile ? info.gigaam_profile.description : info.description;
-  const activeModel = isGiga ? info.gigaam_model : info.model;
+  const activeModel = eng === 'gigaam_ctc'
+    ? (info.gigaam_ctc_model || 'gigaam-v4-e2e-ctc')
+    : (eng === 'gigaam' ? info.gigaam_model : info.model);
   document.getElementById('system-info').textContent =
     `${desc} · ${activeModel} · ${info.language || 'auto'}`;
 }
@@ -561,9 +564,11 @@ async function pollSystem() {
   if (!optEngine.dataset.initialized) {
     optEngine.value = info.asr_engine || 'whisper';
     optEngine.dataset.initialized = '1';
-    const gigaOpt = optEngine.querySelector('option[value="gigaam"]');
-    if (gigaOpt && info.gigaam_available === false) {
-      gigaOpt.textContent = 'GigaAM v4 (обнови зависимости: --update)';
+    for (const val of ['gigaam', 'gigaam_ctc']) {
+      const gigaOpt = optEngine.querySelector(`option[value="${val}"]`);
+      if (gigaOpt && info.gigaam_available === false) {
+        gigaOpt.textContent += ' (обнови: --update)';
+      }
     }
   }
   renderSystemHeader(info);

@@ -313,7 +313,11 @@ async def process(job_id: str) -> None:
                 slides_note = f"слайды не извлечены ({str(exc)[:80]})"
 
     # 4. Распознавание
-    engine_label = f"Готовлю модель ({'GigaAM v4' if asr_engine == 'gigaam' else settings.model_size})…"
+    model_tag = (
+        "GigaAM v4 CTC" if asr_engine == "gigaam_ctc"
+        else ("GigaAM v4 RNN-T" if asr_engine == "gigaam" else settings.model_size)
+    )
+    engine_label = f"Готовлю модель ({model_tag})…"
     reporter.start_stage("transcribing", engine_label)
     watcher = asyncio.create_task(_report_model_download(reporter)) if asr_engine == "whisper" else None
     try:

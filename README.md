@@ -121,21 +121,21 @@
 
 `large-v3` занимает ~3.1 ГБ в `float16` и ~1.6 ГБ в `int8_float16`; остальная память уходит на активации батча и графическую подсистему ОС. Батчинг на GPU даёт кратное ускорение, а на CPU автоматически отключается.
 
-### Автоподбор параметров для GigaAM v4
+### Автоподбор параметров и оптимизация GigaAM v4
 
-Для `GigaAM v4` (~238M параметров, ~486 МБ в полной точности / ~250 МБ в `int8`) сервис также подбирает точность, размер батча VAD, длину чанка и стратегию памяти ONNX Runtime под доступное железо:
+Для `GigaAM v4` (~238M параметров, ~950 МБ в FP32, ~488 МБ в FP16, ~250 МБ в INT8) сервис подбирает точность, размер батча, длину чанка и параметры ONNX Runtime (`cudnn_conv_algo_search=HEURISTIC` против пауз на динамических длинах аудио + группировка VAD-чанков по длине от длинных к коротким для минимума паддинга и автоделение батча при нехватке VRAM):
 
-| Железо / VRAM | Квантизация | `batch_size` (VAD) | Макс. чанк | Особенности |
+| Железо / VRAM | Квантизация | `batch_size` | Макс. чанк | Особенности |
 |---|---|---|---|---|
-| NVIDIA ≥ 12 ГБ | полная (`full`) | `16` | `25 с` | максимальная точность и загрузка GPU |
-| NVIDIA 8 ГБ | полная (`full`) | `8` | `25 с` | полная точность с запасом памяти под ОС |
-| NVIDIA 6 ГБ | полная (`full`) | `4` | `22 с` | щадящая арена CUDA (`kSameAsRequested`) |
-| NVIDIA 4 ГБ | `int8` | `4` | `20 с` | вес ~250 МБ, щадящая арена CUDA |
+| NVIDIA ≥ 12 ГБ | `fp16` (откат на `full`) | `24` | `25 с` | Tensor Cores + максимальный батч |
+| NVIDIA 8 ГБ | `fp16` (откат на `full`) | `16` | `25 с` | оптимально для RTX 3050 8G / 3060 Ti / 4060 |
+| NVIDIA 6 ГБ | `fp16` (откат на `full`) | `8` | `22 с` | щадящая арена CUDA (`kSameAsRequested`) |
+| NVIDIA 4 ГБ | `int8` | `6` | `20 с` | вес ~250 МБ, щадящая арена CUDA |
 | NVIDIA < 4 ГБ | `int8` | `2` | `15 с` | минимальный пик VRAM |
 | DirectML / CoreML | `int8` | `4` | `20 с` | ускорение на AMD / Intel / Apple Silicon |
-| CPU | `int8` | `1` | `20 с` | 2–3× ускорение на CPU; если `int8` нет для выбранной модели — автоматический откат на полную точность |
+| CPU | `int8` | `1` | `20 с` | 2–3× ускорение на CPU; при отсутствии `int8` — откат на полную точность |
 
-Любой параметр можно переопределить переменными `LOCALNOTES_GIGAAM_QUANT` (`int8` / `none`), `LOCALNOTES_GIGAAM_BATCH_SIZE` и `LOCALNOTES_GIGAAM_MAX_SPEECH`. Выбранный профиль виден в шапке интерфейса при переключении движка на GigaAM v4.
+В интерфейсе доступны оба декодера: **GigaAM v4 CTC** (без последовательного цикла декодирования, в 2–3× быстрее на GPU) и **GigaAM v4 RNN-T** (максимальная точность). Любой параметр можно переопределить переменными `LOCALNOTES_GIGAAM_QUANT` (`fp16` / `int8` / `none`), `LOCALNOTES_GIGAAM_BATCH_SIZE` и `LOCALNOTES_GIGAAM_MAX_SPEECH`. Выбранный профиль виден в шапке интерфейса при переключении движка.
 
 ### Видеокарты AMD, Intel и работа на CPU
 
@@ -280,9 +280,10 @@ PROXY_PASS=password
 
 | Переменная | По умолчанию | Назначение |
 |---|---|---|
-| `LOCALNOTES_ASR_ENGINE` | `whisper` | движок распознавания по умолчанию (`whisper` или `gigaam`) |
+| `LOCALNOTES_ASR_ENGINE` | `whisper` | движок распознавания по умолчанию (`whisper`, `gigaam` или `gigaam_ctc`) |
 | `LOCALNOTES_MODEL` | `large-v3` | модель Whisper (`tiny`…`large-v3`, `large-v3-turbo` или HuggingFace repo id) |
-| `LOCALNOTES_GIGAAM_MODEL` | `gigaam-v4-e2e-rnnt` | модель GigaAM для `onnx-asr` (`gigaam-v4-e2e-rnnt`, `gigaam-v4-e2e-ctc` и др.) |
+| `LOCALNOTES_GIGAAM_MODEL` | `gigaam-v4-e2e-rnnt` | модель GigaAM RNN-T для `onnx-asr` |
+| `LOCALNOTES_GIGAAM_CTC_MODEL` | `gigaam-v4-e2e-ctc` | быстрая модель GigaAM CTC для `onnx-asr` |
 | `LOCALNOTES_GIGAAM_QUANT` | авто по железу | квантизация GigaAM (`int8`, `fp16` или `none` для принудительно полной точности) |
 | `LOCALNOTES_GIGAAM_BATCH_SIZE` | авто по VRAM | число VAD-чанков в батче GigaAM (`0` — авто) |
 | `LOCALNOTES_GIGAAM_MAX_SPEECH` | авто по VRAM | максимальная длина чанка VAD в секундах (`0` — авто) |

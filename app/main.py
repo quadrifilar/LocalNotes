@@ -83,7 +83,7 @@ async def lifespan(_app: FastAPI):
 
 async def _prefetch_model() -> None:
     try:
-        if transcribe.resolve_engine() == "gigaam":
+        if transcribe.is_gigaam():
             await asyncio.to_thread(transcribe.prefetch_gigaam)
         else:
             await asyncio.to_thread(model_store.ensure_model, settings.model_size)
@@ -183,6 +183,7 @@ async def system_info() -> dict:
         "asr_engine": transcribe.resolve_engine(),
         "model": settings.model_size,
         "gigaam_model": settings.gigaam_model,
+        "gigaam_ctc_model": settings.gigaam_ctc_model,
         "gigaam_available": transcribe.gigaam_available(),
         "gigaam_profile": {
             "device": gp.device,
@@ -296,7 +297,7 @@ class FolderRequest(BaseModel):
     slides: bool = False     # видео с презентацией: вытащить слайды и собрать конспект
     sensitivity: str = Field(default="normal", pattern="^(low|normal|high)$")
     min_seconds: float = Field(default=3.0, ge=1.0, le=60.0)
-    engine: str | None = Field(default=None, pattern="^(whisper|gigaam)$")
+    engine: str | None = Field(default=None, pattern="^(whisper|gigaam|gigaam_ctc)$")
     summarize_notes: bool = False
     summary_provider: str = Field(default="deepseek", pattern="^(deepseek|deepseek_vl|qwen|custom)$")
     summary_preset: str = Field(default="lecture", pattern="^(lecture|brief|howto|quotes)$")

@@ -80,6 +80,7 @@ class Settings:
     asr_engine: str = os.environ.get("LOCALNOTES_ASR_ENGINE", "whisper").strip().lower() or "whisper"
     model_size: str = os.environ.get("LOCALNOTES_MODEL", "large-v3")
     gigaam_model: str = os.environ.get("LOCALNOTES_GIGAAM_MODEL", "gigaam-v4-e2e-rnnt")
+    gigaam_ctc_model: str = os.environ.get("LOCALNOTES_GIGAAM_CTC_MODEL", "gigaam-v4-e2e-ctc")
     gigaam_quantization: str | None = os.environ.get("LOCALNOTES_GIGAAM_QUANT") or None
     gigaam_batch_size: int = int(os.environ.get("LOCALNOTES_GIGAAM_BATCH_SIZE", "0"))  # 0 = авто по VRAM
     gigaam_max_speech_s: float = float(os.environ.get("LOCALNOTES_GIGAAM_MAX_SPEECH", "0"))  # 0 = авто по VRAM
