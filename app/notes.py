@@ -48,9 +48,17 @@ def group(transcript: dict, slides: list[dict]) -> list[dict]:
     return [{**s, "paragraphs": _paragraphs(b)} for s, b in zip(slides, buckets)]
 
 
-def write_all(stem: str, transcript: dict, slides: list[dict], target: Path, slides_dir: Path) -> list[Path]:
+def write_all(
+    stem: str,
+    transcript: dict,
+    slides: list[dict],
+    target: Path,
+    slides_dir: Path,
+    *,
+    title: str | None = None,
+) -> list[Path]:
     """Пишет stem.md, stem.html (картинки внутри), stem.slides.pdf, .slides.zip, .slides.json."""
-    title = stem if stem != "transcript" else "Конспект"
+    title = title or (stem if stem != "transcript" else "Конспект")
     dur = transcript.get("duration") or 0
     secs = group(transcript, slides) if slides else [{"start": 0.0, "end": dur, "paragraphs": _paragraphs(transcript["segments"]), "index": 0}]
     head = f"Длительность {tc(dur)} · слайдов: {len(slides)} · язык: {transcript.get('language') or '—'}"

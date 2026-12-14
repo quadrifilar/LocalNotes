@@ -323,6 +323,7 @@ def write_summary(
     preset: str = "lecture",
     slides: list[dict[str, Any]] | None = None,
     slides_dir: Path | None = None,
+    title: str | None = None,
     on_progress: ProgressCallback | None = None,
 ) -> dict[str, Any]:
     """Генерирует <stem>.summary.md и <stem>.summary.html. Возвращает сводку по токенам и файлам."""
@@ -333,7 +334,7 @@ def write_summary(
 
     docs.check_provider_ready(provider)
     cfg = docs.provider_cfg(provider)
-    title = stem if stem != "transcript" else "Конспект"
+    title = title or (stem if stem != "transcript" else "Конспект")
     dur = float(transcript.get("duration") or 0.0)
     usage: dict[str, int] = {}
 

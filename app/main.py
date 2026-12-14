@@ -492,12 +492,18 @@ async def job_events(job_id: str) -> StreamingResponse:
 
 @app.get("/api/jobs/{job_id}/files/{kind}")
 async def download(job_id: str, kind: str) -> FileResponse:
-    """Отдаёт артефакт по типу (txt/srt/json/md), а не по имени файла.
+    """Отдаёт артефакт по типу (txt/srt/json/md/bundle и др.) с исходным именем файла.
 
-    Имя собирается на сервере из записи задачи, поэтому склеить путь из ввода
+    Путь собирается на сервере из записи задачи, поэтому склеить путь из ввода
     пользователя невозможно — обход каталогов исключён по построению.
     """
     job = _require_job(job_id)
+    if kind == "bundle":
+        path = await asyncio.to_thread(jobs.bundle, job)
+        if path is None or not path.is_file():
+            raise HTTPException(status_code=404, detail="Файлы ещё не готовы")
+        return FileResponse(path, media_type="application/zip", filename=jobs.download_filename(job, "bundle"))
+
     media_type = ARTIFACT_KINDS.get(kind)
     if media_type is None:
         raise HTTPException(status_code=404, detail="Неизвестный формат")
@@ -505,7 +511,7 @@ async def download(job_id: str, kind: str) -> FileResponse:
     path = jobs.artifact_path(job, kind)
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Файл ещё не готов")
-    return FileResponse(path, media_type=media_type, filename=path.name)
+    return FileResponse(path, media_type=media_type, filename=jobs.download_filename(job, kind))
 
 
 

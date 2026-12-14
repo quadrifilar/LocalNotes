@@ -17,7 +17,10 @@ from pathlib import Path
 from typing import Any
 
 import json
+import re
 import shutil
+import zipfile
+from urllib.parse import quote
 
 from app import db, media, model_store, notes, slides as slides_mod, summarize as summarize_mod, transcribe
 from app.gpulock import GPU_LOCK
@@ -115,8 +118,72 @@ def output_stem(job: dict[str, Any]) -> str:
     return job.get("output_stem") or "transcript"
 
 
+def download_stem(job: dict[str, Any]) -> str:
+    """Базовое имя для скачивания: исходное имя файла (без расширения), безопасное для ОС."""
+    raw = job.get("output_stem") or Path(job.get("filename") or "").stem or "transcript"
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", raw).strip(" .")
+    return cleaned or "transcript"
+
+
+def download_filename(job: dict[str, Any], kind: str) -> str:
+    stem = download_stem(job)
+    return f"{stem}.zip" if kind == "bundle" else f"{stem}.{kind}"
+
+
 def artifact_path(job: dict[str, Any], kind: str) -> Path:
     return output_dir(job) / f"{output_stem(job)}.{kind}"
+
+
+def bundle(job: dict[str, Any]) -> Path | None:
+    """Собирает все готовые результаты задачи в один ZIP с исходным именем файла.
+
+    Архив кладётся во внутренний каталог задачи (job_dir), чтобы не мусорить рядом с
+    видео пользователя в пакетном режиме.
+    """
+    dl_stem = download_stem(job)
+    disk_stem = output_stem(job)
+    target = output_dir(job)
+    slides_dir = target / f"{disk_stem}_slides"
+    slide_imgs = sorted(slides_dir.glob("slide_*.jpg")) if slides_dir.is_dir() else []
+
+    existing: list[tuple[str, Path]] = []
+    for kind in ARTIFACT_KINDS:
+        if kind == "slides.zip" and slide_imgs:
+            continue  # картинки слайдов и так попадут в <stem>_slides/ внутри архива
+        p = artifact_path(job, kind)
+        try:
+            if p.is_file():
+                existing.append((kind, p))
+        except OSError:
+            continue
+    if not existing:
+        return None
+
+    jdir = job_dir(job["id"])
+    jdir.mkdir(parents=True, exist_ok=True)
+    out = jdir / "bundle.zip"
+    tmp = jdir / "bundle.zip.tmp"
+    old_rel = quote(slides_dir.name) + "/"
+    new_rel = quote(f"{dl_stem}_slides") + "/"
+
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
+            for kind, p in existing:
+                arcname = f"{dl_stem}.{kind}"
+                if kind == "md" and slide_imgs and old_rel != new_rel:
+                    text = p.read_text(encoding="utf-8").replace(old_rel, new_rel)
+                    zf.writestr(arcname, text)
+                elif kind in ("slides.pdf", "slides.zip"):
+                    zf.write(p, arcname, compress_type=zipfile.ZIP_STORED)
+                else:
+                    zf.write(p, arcname)
+            for im in slide_imgs:
+                if im.is_file():
+                    zf.write(im, f"{dl_stem}_slides/{im.name}", compress_type=zipfile.ZIP_STORED)
+        tmp.replace(out)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return out
 
 
 def list_artifacts(job: dict[str, Any]) -> list[dict[str, Any]]:
@@ -125,9 +192,15 @@ def list_artifacts(job: dict[str, Any]) -> list[dict[str, Any]]:
         path = artifact_path(job, kind)
         try:
             if path.is_file():
-                files.append({"kind": kind, "name": path.name, "size": path.stat().st_size})
+                files.append({
+                    "kind": kind,
+                    "name": download_filename(job, kind),
+                    "size": path.stat().st_size,
+                })
         except OSError:
             continue  # внешний диск мог отвалиться — не роняем выдачу статуса
+    if files:
+        files.append({"kind": "bundle", "name": download_filename(job, "bundle"), "size": 0})
     return files
 
 
@@ -340,9 +413,12 @@ async def process(job_id: str) -> None:
     transcribe.write_srt(transcript, target / f"{stem}.srt")
     transcribe.write_txt(transcript, target / f"{stem}.txt")
 
+    title = download_stem(job)
     if want_slides:
         try:
-            await asyncio.to_thread(notes.write_all, stem, transcript, found_slides, target, slides_dir)
+            await asyncio.to_thread(
+                notes.write_all, stem, transcript, found_slides, target, slides_dir, title=title
+            )
         except Exception as exc:  # noqa: BLE001
             log.warning("Конспект не собран: %s", exc)
             slides_note = f"конспект не собран ({str(exc)[:80]})"
@@ -363,6 +439,7 @@ async def process(job_id: str) -> None:
                 preset=preset,
                 slides=found_slides if found_slides else None,
                 slides_dir=slides_dir if found_slides else None,
+                title=title,
                 on_progress=_threadsafe(loop, reporter.stage_progress),
             )
             notes_parts.append(f"AI-конспект ({summarize_mod.PRESETS[preset]['label']})")
@@ -415,6 +492,7 @@ async def summarize_existing(job_id: str, provider: str, preset: str) -> dict[st
         preset=preset,
         slides=found_slides,
         slides_dir=slides_dir if found_slides else None,
+        title=download_stem(job),
     )
     return res
 

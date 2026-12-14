@@ -334,7 +334,7 @@ PROXY_PASS=password
 | `GET` | `/api/jobs` | список задач |
 | `GET` | `/api/jobs/{id}` | статус задачи |
 | `GET` | `/api/jobs/{id}/events` | SSE-поток прогресса |
-| `GET` | `/api/jobs/{id}/files/{kind}` | скачать артефакт (`txt`, `srt`, `json`, `md`, `html`, `summary.md`, `summary.html`, `slides.pdf`, `slides.zip`, `slides.json`) |
+| `GET` | `/api/jobs/{id}/files/{kind}` | скачать артефакт с исходным именем файла (`txt`, `srt`, `json`, `md`, `html`, `summary.md`, `summary.html`, `slides.pdf`, `slides.zip`, `slides.json`, `bundle` — всё одним ZIP) |
 | `POST` | `/api/jobs/{id}/retry` | перезапустить задачу |
 | `POST` | `/api/jobs/{id}/summarize` | собрать/пересобрать AI-конспект для готовой задачи без повторного ASR |
 | `DELETE` | `/api/jobs/{id}` | убрать задачу из списка (артефакты рядом с исходным видео остаются) |

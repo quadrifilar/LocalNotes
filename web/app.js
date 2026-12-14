@@ -9,7 +9,7 @@ const template = document.getElementById('job-template');
 const cards = new Map();   // jobId -> element
 const streams = new Map(); // jobId -> EventSource
 
-const FILE_LABELS = { md: 'Конспект MD', html: 'Конспект HTML', 'summary.md': 'AI-конспект MD', 'summary.html': 'AI-конспект HTML', 'slides.pdf': 'Слайды PDF', 'slides.zip': 'Слайды ZIP', 'slides.json': 'Слайды JSON' };
+const FILE_LABELS = { md: 'Конспект MD', html: 'Конспект HTML', 'summary.md': 'AI-конспект MD', 'summary.html': 'AI-конспект HTML', 'slides.pdf': 'Слайды PDF', 'slides.zip': 'Слайды ZIP', 'slides.json': 'Слайды JSON', bundle: 'Всё архивом (ZIP)' };
 const optEngine = document.getElementById('opt-engine');
 const optSlides = document.getElementById('opt-slides');
 const optSummarize = document.getElementById('opt-summarize');
@@ -123,7 +123,7 @@ function render(job) {
     link.href = `/api/jobs/${job.id}/files/${file.kind}`;
     link.textContent = FILE_LABELS[file.kind] || file.kind.toUpperCase();
     link.title = file.name;
-    link.download = '';
+    link.download = file.name || '';
     actions.append(link);
   }
 
