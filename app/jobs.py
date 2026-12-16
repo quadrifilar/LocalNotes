@@ -22,7 +22,7 @@ import shutil
 import zipfile
 from urllib.parse import quote
 
-from app import db, media, model_store, notes, slides as slides_mod, summarize as summarize_mod, transcribe
+from app import bootstrap, db, installer, media, model_store, notes, slides as slides_mod, summarize as summarize_mod, transcribe
 from app.gpulock import GPU_LOCK
 from app.config import ARTIFACT_KINDS, job_dir, settings
 
@@ -56,6 +56,7 @@ STAGE_WEIGHTS_SLIDES_SUMMARY: list[tuple[str, float]] = [
 
 STAGE_LABELS = {
     "queued": "В очереди",
+    "installing": "Устанавливаю компоненты",
     "extracting": "Извлекаю звук",
     "slides": "Ищу слайды",
     "transcribing": "Распознаю речь",
@@ -249,9 +250,12 @@ class _Reporter:
 
     def start_stage(self, stage: str, message: str = "") -> None:
         names = [n for n, _ in self.weights]
-        idx = names.index(stage) if stage in names else len(names)
-        self.base = sum(w for _n, w in self.weights[:idx])
-        self.weight = dict(self.weights).get(stage, 0.0)
+        if stage in names:
+            idx = names.index(stage)
+            self.base = sum(w for _n, w in self.weights[:idx])
+            self.weight = dict(self.weights).get(stage, 0.0)
+        else:
+            self.weight = 0.0
         self.stage = stage
         self._stage_started = time.monotonic()
         self._work_started = None
@@ -415,6 +419,11 @@ async def process(job_id: str) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     source = _find_source(job)
 
+    # 0. Ленивая загрузка ffmpeg/ffprobe при первом видео/аудио
+    if not bootstrap.has_ffmpeg():
+        reporter.start_stage("installing", "Скачиваю ffmpeg и ffprobe (разовая операция)…")
+        await asyncio.to_thread(bootstrap.ensure_ffmpeg, verbose=False)
+
     # 1. Метаданные
     info = await asyncio.to_thread(media.probe, source)
     duration = float(info["duration"])
@@ -454,7 +463,17 @@ async def process(job_id: str) -> None:
                 log.warning("Слайды не извлечены: %s", exc)
                 slides_note = f"слайды не извлечены ({str(exc)[:80]})"
 
-    # 4. Распознавание
+    # 4. Распознавание (при первом запуске нужный движок доустанавливается автоматически)
+    def _on_install_status(msg: str) -> None:
+        loop.call_soon_threadsafe(reporter.set_message, msg)
+
+    if transcribe.is_gigaam(asr_engine) and not installer.gigaam_ready():
+        reporter.start_stage("installing", "Устанавливаю GigaAM v4 (разовая операция)…")
+        await asyncio.to_thread(installer.ensure_gigaam, _on_install_status)
+    elif not transcribe.is_gigaam(asr_engine) and not installer.whisper_ready():
+        reporter.start_stage("installing", "Устанавливаю Whisper (разовая операция)…")
+        await asyncio.to_thread(installer.ensure_whisper, _on_install_status)
+
     model_tag = (
         "GigaAM v4 CTC" if asr_engine == "gigaam_ctc"
         else ("GigaAM v4 RNN-T" if asr_engine == "gigaam" else settings.model_size)

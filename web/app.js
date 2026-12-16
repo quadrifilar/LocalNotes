@@ -223,18 +223,10 @@ function watch(jobId) {
   source.onmessage = (event) => {
     const job = JSON.parse(event.data);
     render(job);
-    if (job.status === 'done') {
-    const hasSummary = (job.files || []).some((f) => f.kind === 'summary.md');
-    const sumBtn = document.createElement('button');
-    sumBtn.textContent = hasSummary ? 'Пересобрать AI-конспект' : 'Собрать AI-конспект';
-    sumBtn.title = 'Использует выбранные выше модель и формат (без повторного распознавания речи)';
-    sumBtn.onclick = () => summarizeJob(job.id, sumBtn, card);
-    actions.append(sumBtn);
-  }
-
-  if (isTerminal(job)) {
+    if (isTerminal(job)) {
       source.close();
       streams.delete(jobId);
+      pollSystem();
     }
   };
 
@@ -598,8 +590,10 @@ function renderSystemHeader(info) {
   const activeModel = eng === 'gigaam_ctc'
     ? (info.gigaam_ctc_model || 'gigaam-v4-e2e-ctc')
     : (eng === 'gigaam' ? info.gigaam_model : info.model);
+  const ready = isGiga ? info.gigaam_available : info.whisper_available;
+  const suffix = ready === false ? ' · установится при первом запуске' : '';
   document.getElementById('system-info').textContent =
-    `${desc} · ${activeModel} · ${info.language || 'auto'}`;
+    `${desc} · ${activeModel} · ${info.language || 'auto'}${suffix}`;
 }
 
 async function pollSystem() {
@@ -615,12 +609,6 @@ async function pollSystem() {
   if (!optEngine.dataset.initialized) {
     optEngine.value = info.asr_engine || 'whisper';
     optEngine.dataset.initialized = '1';
-    for (const val of ['gigaam', 'gigaam_ctc']) {
-      const gigaOpt = optEngine.querySelector(`option[value="${val}"]`);
-      if (gigaOpt && info.gigaam_available === false) {
-        gigaOpt.textContent += ' (обнови: --update)';
-      }
-    }
   }
   renderSystemHeader(info);
   const sp = info.summary_providers || {};

@@ -27,7 +27,7 @@ async function refreshStatus() {
   const ks = status.key_sources || {};
   const cv = status.custom_vlm || {};
   const customTxt = cv.configured ? `${cv.name}${cv.has_key ? ' (ключ задан)' : ' (без ключа)'}` : 'не настроен';
-  $('status-info').textContent = `Marker: ${status.marker_ready ? 'установлен' : 'не установлен'} · DeepSeek: ${keyLabel(status.has_key, ks.deepseek)} · OpenRouter: ${keyLabel(status.has_or_key, ks.openrouter)}${status.proxy && status.proxy.active ? ' через прокси ' + status.proxy.active : (status.proxy && status.proxy.exists ? ' (файл прокси неверен!)' : '')} · Свой API: ${customTxt}`;
+  $('status-info').textContent = `Marker: ${status.marker_ready ? 'установлен' : 'установится при первом PDF'} · DeepSeek: ${keyLabel(status.has_key, ks.deepseek)} · OpenRouter: ${keyLabel(status.has_or_key, ks.openrouter)}${status.proxy && status.proxy.active ? ' через прокси ' + status.proxy.active : (status.proxy && status.proxy.exists ? ' (файл прокси неверен!)' : '')} · Свой API: ${customTxt}`;
   if (ks.keys_file) document.querySelectorAll('.keys-file').forEach((e) => { e.textContent = ks.keys_file; });
   if ($('custom-url') && !$('custom-url').dataset.dirty) {
     $('custom-url').value = cv.url || '';
@@ -36,7 +36,7 @@ async function refreshStatus() {
   }
   const cOpt = $('opt-engine')?.querySelector('option[value="custom"]');
   if (cOpt) cOpt.textContent = cv.configured ? `${cv.name} (по картинке страницы)` : 'Свой OpenAI-API (GigaChat Omni / SGLang / Ollama)';
-  if (!status.marker_ready) banner('Окружение Marker не установлено. Запусти <b>setup_marker.bat</b> (Windows) или <b>./setup_marker.sh</b> (Linux) в папке сервиса и обнови страницу.', true);
+  if (!status.marker_ready) banner('Окружение Marker ещё не установлено — оно скачается и настроится автоматически при загрузке первого PDF (~5 ГБ, разовая операция).', false);
   else banner('');
   syncEngine();
 }
@@ -160,7 +160,10 @@ async function poll(id) {
       await new Promise((r) => setTimeout(r, 1500));
       const d = (await api(`/api/docs/${id}`)).doc;
       card(d);
-      if (d.status === 'done' || d.status === 'failed') break;
+      if (d.status === 'done' || d.status === 'failed') {
+        refreshStatus();
+        break;
+      }
     }
   } catch (e) { /* документ удалён */ } finally { polling.delete(id); }
 }

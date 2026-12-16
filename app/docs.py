@@ -1,11 +1,8 @@
-"""Раздел «Документы»: PDF → Marker → проверка DeepSeek → Markdown.
+"""Раздел «Документы»: PDF → Marker → проверка LLM/VLM → Markdown.
 
-Marker работает в отдельном окружении (envs/marker, см. setup_marker.bat) и
-запускается подпроцессом: его зависимости (torch, pillow<11 и др.) не должны
-мешать окружению Whisper. Проверка — текстовые запросы к DeepSeek API:
-у API нет зрения, поэтому модель сверяет вывод Marker с текстовым слоем PDF
-и ищет внутренние несоответствия (обрывы LaTeX, потерянные цифры, ломаные
-таблицы), но картинку страницы она не видит.
+Marker работает в отдельном окружении (envs/marker), которое создаётся и
+устанавливается автоматически при первом документе, и запускается подпроцессом:
+его зависимости (torch, marker-pdf и др.) не мешают основному окружению.
 """
 
 from __future__ import annotations
@@ -28,15 +25,15 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from app import pdfplan
-from app.config import HOME_DIR, KEYS_FILE, PROXY_FILE, ROOT_DIR, load_proxy, proxy_label
+from app import installer, pdfplan
+from app.config import HOME_DIR, KEYS_FILE, PROXY_FILE, load_proxy, proxy_label
 from app.gpulock import GPU_LOCK
 
 log = logging.getLogger(__name__)
 
 DOCS_DIR = HOME_DIR / "docs"
 SETTINGS_FILE = HOME_DIR / "docs_settings.json"
-MARKER_PY = ROOT_DIR / "envs" / "marker" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+MARKER_PY = installer.MARKER_PY
 WORKER = Path(__file__).with_name("marker_worker.py")
 
 API_BASE = os.environ.get("DOCS_DEEPSEEK_URL", "https://api.deepseek.com")
@@ -355,7 +352,7 @@ def custom_vlm_public() -> dict[str, Any]:
 
 
 def marker_ready() -> bool:
-    return MARKER_PY.is_file()
+    return installer.marker_ready()
 
 
 # --- DeepSeek --------------------------------------------------------------
@@ -1028,11 +1025,12 @@ def process(doc_id: str, loop: asyncio.AbstractEventLoop) -> None:
             upd["progress"] = progress
         set_state(doc_id, **upd)
 
-    if not marker_ready():
-        raise RuntimeError("Окружение Marker не установлено: запусти setup_marker.bat (Windows) или ./setup_marker.sh (Linux)")
     if opts.get("check"):
         check_provider_ready(opts.get("check_engine") or "deepseek")
     set_state(doc_id, status="running")
+    if not marker_ready():
+        stage("Устанавливаю окружение Marker (разовая операция, ~5 ГБ)…", 0.01)
+        installer.ensure_marker(on_status=lambda msg: stage(msg, 0.01))
     t_start = time.time()
     stage("Marker: запуск", 0.02)
     labels = {"layer": "Читаю текстовый слой", "models": "Marker: загружаю модели (первый раз — до 10 минут)",

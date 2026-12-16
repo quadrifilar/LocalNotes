@@ -44,16 +44,18 @@
 
 ### Что происходит при первом запуске
 
-1. **Python 3.11+:** если подходящий системный Python уже установлен, используется он; иначе автоматически скачивается портативный `uv` (`bin/uv`) и изолированный Python 3.11 (`envs/python/`).
-2. **Зависимости:** создаётся `.venv` и ставятся пакеты из `requirements.txt` (~1 ГБ с CUDA-рантаймом на Windows / Linux x86_64). Если обнаружена видеокарта NVIDIA, лаунчер автоматически заменяет CPU-версию `onnxruntime` на `onnxruntime-gpu` (на Windows без NVIDIA — на `onnxruntime-directml` для ускорения GigaAM на AMD/Intel).
-3. **ffmpeg и ffprobe:** если их нет в `bin/` и системном `PATH`, автоматически скачивается статическая сборка (на Windows — с `gyan.dev`, резерв — `BtbN/FFmpeg-Builds`; на Linux — `BtbN/FFmpeg-Builds`) и в `bin/` извлекаются только `ffmpeg` и `ffprobe`.
-4. **Модель Whisper:** после старта сервер автоматически скачивает `large-v3` (~3 ГБ) в кеш HuggingFace; прогресс виден баннером в интерфейсе, а файлы можно загружать сразу — они встанут в очередь.
+1. **Мгновенный старт (~30 МБ):** лаунчер находит Python 3.11+ (или автоматически скачивает портативный Python 3.11 через `uv` в `envs/python/`), создаёт `.venv` и ставит только лёгкую основу веб-сервера (`fastapi`, `uvicorn`, `pillow`, `numpy`).
+2. **Ленивая установка по требованию:** тяжёлые инструменты не скачиваются заранее — каждый компонент устанавливается один раз ровно перед первым использованием:
+   - **первое видео/аудио:** при отсутствии `ffmpeg`/`ffprobe` в `bin/` и `PATH` автоматически скачивается статическая сборка;
+   - **выбор Whisper:** доустанавливаются `faster-whisper` (+ `nvidia-cublas-cu12` / `nvidia-cudnn-cu12` при наличии NVIDIA) и модель `large-v3` (~3 ГБ);
+   - **выбор GigaAM v4:** доустанавливаются `onnx-asr` + оптимальный `onnxruntime-gpu` (NVIDIA) / `onnxruntime-directml` (Windows без NVIDIA) / `onnxruntime` (CPU/macOS) и веса GigaAM (~500 МБ);
+   - **первый PDF во вкладке «Документы»:** автоматически создаётся изолированное окружение `envs/marker` с `torch`, `marker-pdf 1.x` и `pymupdf` (~5 ГБ), а затем скачиваются модели Marker (~3 ГБ).
 
 *(Опционально)* для GPU-ускорения нужна видеокарта **NVIDIA** с актуальным драйвером.
 
 Интерфейс открывается на `http://127.0.0.1:8420`.
 
-Обновить зависимости: `run.bat --update` (Windows) или `./run.sh --update` (Linux / macOS).
+Обновить базовые и уже установленные инструменты: `run.bat --update` (Windows) или `./run.sh --update` (Linux / macOS).
 
 ---
 
@@ -172,14 +174,9 @@ set LOCALNOTES_MODEL=large-v3-turbo & set LOCALNOTES_DEVICE=cpu & run.bat
 
 Конвертация научных статей, отчётов и сканов: `PDF → Marker 1.x → Markdown (LaTeX + таблицы)` + опциональная проверка LLM/VLM.
 
-### Установка окружения Marker
+### Автоматическая установка окружения Marker
 
-Один раз запусти скрипт установки:
-
-- Windows: `setup_marker.bat`
-- Linux / macOS: `./setup_marker.sh`
-
-Скрипт создаст отдельное окружение `envs/marker` (`torch` + `marker-pdf 1.x` + `pymupdf`, ~5 ГБ), не затрагивая окружение Whisper. Модели Marker (~3 ГБ) скачаются при первом документе. Whisper и Marker делят GPU через общую блокировку и не запускаются одновременно.
+Отдельный скрипт установки не нужен: при загрузке первого PDF во вкладке «Документы» сервис сам создаст изолированное окружение `envs/marker` (Python 3.10–3.12 + `torch` с CUDA 12.6 при наличии NVIDIA + `marker-pdf 1.x` + `pymupdf`, ~5 ГБ), не затрагивая основное окружение `.venv`. Модели Marker (~3 ГБ) скачаются на том же первом документе. Whisper/GigaAM и Marker делят GPU через общую блокировку и не запускаются одновременно.
 
 Результаты сохраняются в `<LOCALNOTES_HOME>/docs/<id>/` (`doc.md`, `doc.checked.md`, `issues.json`, `brief.json`, `stats.json`, `plan.json`, `run_report.json`, `images/`). Кнопка **«Всё одним архивом»** собирает `.zip` с `.md`, JSON-файлами и папкой `images/` с переписанными относительными ссылками.
 
@@ -376,6 +373,7 @@ PROXY_PASS=password
 app/
   main.py            FastAPI-приложение, HTTP API, защита от чужих Origin/Host
   bootstrap.py       автоскачивание статических ffmpeg и ffprobe в bin/
+  installer.py       ленивая установка Whisper, GigaAM v4 и окружения Marker по требованию
   config.py          пути, настройки из env, поиск ffmpeg, чтение proxy.env
   gpu.py             детект NVIDIA/VRAM, подбор профиля, пути к cuDNN на Windows
   gpulock.py         общая блокировка GPU между Whisper и Marker
@@ -398,9 +396,8 @@ web/
   docs.html          интерфейс раздела «Документы»
   docs.js            логика загрузки PDF, статистики и просмотра замечаний
   style.css          общие стили (светлая и тёмная темы)
-run.bat / run.sh     установка зависимостей и запуск сервиса
-setup_marker.bat / setup_marker.sh  установка отдельного окружения для Marker
-requirements.txt     зависимости основного сервиса
+run.bat / run.sh     создание .venv, установка базовых зависимостей и запуск сервиса
+requirements.txt     базовые зависимости веб-сервера
 LICENSE              лицензия MIT
 ```
 

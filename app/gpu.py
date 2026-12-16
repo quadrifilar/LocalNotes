@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import ctypes
+import importlib.util
 import logging
 import os
 import subprocess
@@ -23,6 +24,14 @@ log = logging.getLogger(__name__)
 _prepared = False
 _profile: "Profile | None" = None
 _gigaam_profile: "GigaAMProfile | None" = None
+
+
+def reset_profiles() -> None:
+    """Сбрасывает кеш профилей после доустановки Whisper / GigaAM по требованию."""
+    global _prepared, _profile, _gigaam_profile
+    _prepared = False
+    _profile = None
+    _gigaam_profile = None
 
 _CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
@@ -230,12 +239,52 @@ def _resolve_gigaam_quant(auto_quant: str | None, override: str | None) -> str |
 
 
 def gigaam_profile() -> GigaAMProfile:
-    """Параметры GigaAM v4 под доступное железо (считается один раз)."""
+    """Параметры GigaAM v4 под доступное железо (считается один раз после установки onnx-asr)."""
     global _gigaam_profile
     if _gigaam_profile is not None:
         return _gigaam_profile
 
     from app.config import settings
+
+    # Пока onnx-asr не установлен, не импортируем onnxruntime (чтобы не загрузить в память
+    # CPU-версию до установки onnxruntime-gpu) — оцениваем ожидаемый профиль по железу.
+    if importlib.util.find_spec("onnx_asr") is None:
+        name, vram = query_gpu() if settings.device != "cpu" else ("", 0)
+        if settings.device == "cuda" or (settings.device is None and name):
+            auto_q, auto_batch, auto_max_s, conservative = _pick_gigaam(vram or 6_000)
+            return GigaAMProfile(
+                device="cuda",
+                providers=("CUDAExecutionProvider", "CPUExecutionProvider"),
+                quantization=_resolve_gigaam_quant(auto_q, settings.gigaam_quantization),
+                batch_size=settings.gigaam_batch_size or auto_batch,
+                max_speech_duration_s=settings.gigaam_max_speech_s or auto_max_s,
+                conservative_arena=conservative,
+                gpu_name=name,
+                vram_mb=vram,
+            )
+        if settings.device is None and sys.platform == "win32":
+            return GigaAMProfile(
+                device="dml",
+                providers=("DmlExecutionProvider", "CPUExecutionProvider"),
+                quantization=_resolve_gigaam_quant("int8", settings.gigaam_quantization),
+                batch_size=settings.gigaam_batch_size or 4,
+                max_speech_duration_s=settings.gigaam_max_speech_s or 20.0,
+            )
+        if settings.device is None and sys.platform == "darwin":
+            return GigaAMProfile(
+                device="coreml",
+                providers=("CoreMLExecutionProvider", "CPUExecutionProvider"),
+                quantization=_resolve_gigaam_quant("int8", settings.gigaam_quantization),
+                batch_size=settings.gigaam_batch_size or 4,
+                max_speech_duration_s=settings.gigaam_max_speech_s or 20.0,
+            )
+        return GigaAMProfile(
+            device="cpu",
+            providers=("CPUExecutionProvider",),
+            quantization=_resolve_gigaam_quant("int8", settings.gigaam_quantization),
+            batch_size=settings.gigaam_batch_size or 1,
+            max_speech_duration_s=settings.gigaam_max_speech_s or 20.0,
+        )
 
     prepare_cuda_libraries()
     avail = _onnx_available_providers()
@@ -315,12 +364,31 @@ def gigaam_profile() -> GigaAMProfile:
 
 
 def profile() -> Profile:
-    """Параметры распознавания под доступное железо (считается один раз)."""
+    """Параметры распознавания под доступное железо (считается один раз после установки ctranslate2)."""
     global _profile
     if _profile is not None:
         return _profile
 
     from app.config import settings
+
+    # Пока faster-whisper / ctranslate2 не установлены, оцениваем ожидаемый профиль по nvidia-smi
+    # без кеширования, чтобы после установки по требованию сработала реальная проверка CUDA.
+    if importlib.util.find_spec("ctranslate2") is None:
+        name, vram = query_gpu() if settings.device != "cpu" else ("", 0)
+        if settings.device == "cuda" or (settings.device is None and name):
+            compute_type, batch = _pick(vram or 6_000)
+            return Profile(
+                device="cuda",
+                compute_type=settings.compute_type or compute_type,
+                batch_size=settings.batch_size or batch,
+                gpu_name=name,
+                vram_mb=vram,
+            )
+        return Profile(
+            device="cpu",
+            compute_type=settings.compute_type or "int8",
+            batch_size=settings.batch_size or 1,
+        )
 
     prepare_cuda_libraries()
 

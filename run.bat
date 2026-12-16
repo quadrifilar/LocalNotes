@@ -51,7 +51,7 @@ if not exist "%PYEXE%" (
 
     "%PYEXE%" -m pip install --upgrade pip
     echo.
-    echo === Installing dependencies, ~1 GB with CUDA runtime, be patient ===
+    echo === Installing core dependencies ===
     "%PYEXE%" -m pip install -r requirements.txt
     if errorlevel 1 (
         echo.
@@ -59,19 +59,12 @@ if not exist "%PYEXE%" (
         pause
         exit /b 1
     )
-    call :setup_onnx_gpu
 )
 
 if "%~1"=="--update" (
     echo === Updating dependencies ===
     "%PYEXE%" -m pip install --upgrade -r requirements.txt
-    call :setup_onnx_gpu
-)
-
-"%PYEXE%" -m app.bootstrap
-if errorlevel 1 (
-    echo.
-    echo Warning: automatic ffmpeg setup failed. Video/audio transcription needs ffmpeg.
+    "%PYEXE%" -m app.installer --update-installed
 )
 
 set "PORT=%LOCALNOTES_PORT%"
@@ -90,31 +83,6 @@ exit /b 0
 :try_py
 %* -c "import sys; raise SystemExit(0 if (3, 11) <= sys.version_info < (3, 14) else 1)" >nul 2>&1
 if not errorlevel 1 set "SYS_PY=%*"
-exit /b 0
-
-:setup_onnx_gpu
-rem faster-whisper pulls CPU-only onnxruntime; swap it for GPU provider so GigaAM uses GPU.
-nvidia-smi -L >nul 2>&1
-if not errorlevel 1 (
-    echo === NVIDIA GPU detected: enabling ONNX Runtime CUDA for GigaAM ===
-    "%PYEXE%" -m pip uninstall -y onnxruntime onnxruntime-directml >nul 2>&1
-    "%PYEXE%" -m pip install --upgrade "onnxruntime-gpu[cuda,cudnn]>=1.19,<2"
-    if errorlevel 1 (
-        "%PYEXE%" -m pip install --upgrade "onnxruntime-gpu>=1.19,<2" nvidia-cuda-runtime-cu12 nvidia-cufft-cu12
-    )
-    if errorlevel 1 (
-        echo Warning: onnxruntime-gpu install failed, restoring CPU onnxruntime.
-        "%PYEXE%" -m pip install "onnxruntime>=1.19,<2"
-    )
-) else (
-    echo === No NVIDIA GPU: enabling ONNX Runtime DirectML for GigaAM ===
-    "%PYEXE%" -m pip uninstall -y onnxruntime onnxruntime-gpu >nul 2>&1
-    "%PYEXE%" -m pip install --upgrade "onnxruntime-directml>=1.19,<2"
-    if errorlevel 1 (
-        echo Warning: onnxruntime-directml install failed, restoring CPU onnxruntime.
-        "%PYEXE%" -m pip install "onnxruntime>=1.19,<2"
-    )
-)
 exit /b 0
 
 :make_venv

@@ -21,7 +21,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import bootstrap, config, db, docs, gpu, jobs, model_store, pdfplan, scan, summarize, transcribe
+from app import bootstrap, config, db, docs, gpu, installer, jobs, model_store, pdfplan, scan, summarize, transcribe
 from app.config import (
     ARTIFACT_KINDS,
     PROXY_FILE,
@@ -51,12 +51,6 @@ LOOPBACK = {"127.0.0.1", "localhost", "::1", "[::1]"}
 async def lifespan(_app: FastAPI):
     ensure_dirs()
     db.init()
-    if not bootstrap.has_ffmpeg():
-        try:
-            await asyncio.to_thread(bootstrap.ensure_ffmpeg, verbose=False)
-            log.info("ffmpeg автоматически установлен в %s", config.BIN_DIR)
-        except Exception as exc:  # noqa: BLE001 — не мешаем серверу стартовать (например, для раздела «Документы»)
-            log.warning("ffmpeg не найден и не скачался автоматически: %s", exc)
     gpu.prepare_cuda_libraries()
     log.info("Железо (Whisper): %s", gpu.describe())
     log.info("Железо (GigaAM):  %s", gpu.gigaam_profile().description)
@@ -67,30 +61,11 @@ async def lifespan(_app: FastAPI):
     await jobs.start_worker()
     await docs.start_worker()
     log.info("Открой http://%s:%s", settings.host, settings.port)
-
-    # Модель тянем сразу на старте, а не при первой задаче: так пользователь
-    # видит прогресс скачивания, пока выбирает файл.
-    warmup = asyncio.create_task(_prefetch_model())
     try:
         yield
     finally:
-        warmup.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await warmup
         await docs.stop_worker()
         await jobs.stop_worker()
-
-
-async def _prefetch_model() -> None:
-    try:
-        if transcribe.is_gigaam():
-            await asyncio.to_thread(transcribe.prefetch_gigaam)
-        else:
-            await asyncio.to_thread(model_store.ensure_model, settings.model_size)
-    except asyncio.CancelledError:
-        raise
-    except Exception as exc:  # noqa: BLE001 — не мешаем серверу стартовать
-        log.warning("Модель не скачалась заранее (%s), попробую при первой задаче", exc)
 
 
 app = FastAPI(title="LocalNotes", lifespan=lifespan)
@@ -184,7 +159,9 @@ async def system_info() -> dict:
         "model": settings.model_size,
         "gigaam_model": settings.gigaam_model,
         "gigaam_ctc_model": settings.gigaam_ctc_model,
-        "gigaam_available": transcribe.gigaam_available(),
+        "whisper_available": installer.whisper_ready(),
+        "gigaam_available": installer.gigaam_ready(),
+        "ffmpeg_available": bootstrap.has_ffmpeg(),
         "gigaam_profile": {
             "device": gp.device,
             "quantization": gp.quantization or "full",

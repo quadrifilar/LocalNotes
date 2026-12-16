@@ -16,7 +16,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from app import gpu, model_store
+from app import gpu, installer, model_store
 from app.config import settings
 
 log = logging.getLogger(__name__)
@@ -81,6 +81,8 @@ def load_model():
         if _engine is not None:
             return _engine, gpu.profile()
 
+        if not installer.whisper_ready():
+            installer.ensure_whisper()
         gpu.prepare_cuda_libraries()
         local_path = model_store.ensure_model(settings.model_size)
 
@@ -200,10 +202,7 @@ def load_gigaam(model_name: str | None = None) -> tuple[Any, Any, gpu.GigaAMProf
             return _gigaam_raw_model, _gigaam_pipeline, _gigaam_profile
 
         if not gigaam_available():
-            raise RuntimeError(
-                "Пакет onnx-asr не установлен. Обнови зависимости: "
-                "run.bat --update (Windows) или ./run.sh --update (Linux/macOS)."
-            )
+            installer.ensure_gigaam()
 
         if _gigaam_raw_model is not None:
             _gigaam_raw_model = None

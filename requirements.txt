@@ -1,14 +1,8 @@
+# Базовые зависимости веб-сервера (~30 МБ).
+# Тяжёлые инструменты (ffmpeg, faster-whisper, GigaAM/onnx-asr, Marker/PyTorch)
+# скачиваются и устанавливаются автоматически при первом использовании.
 fastapi>=0.115
 uvicorn[standard]>=0.30
 python-multipart>=0.0.9
-faster-whisper>=1.1.0
-onnx-asr[hub]>=0.10.0
 pillow>=10.0
 numpy>=1.26
-
-# CUDA-рантайм для faster-whisper (CUDA 12 + cuDNN 9).
-# Нужен на машинах с NVIDIA (Windows / Linux x86_64). Ставится ~1 ГБ.
-# На CPU-only машине эти две строки можно закомментировать —
-# приложение само переключится на device="cpu".
-nvidia-cublas-cu12; sys_platform == "win32" or (sys_platform == "linux" and platform_machine == "x86_64")
-nvidia-cudnn-cu12; sys_platform == "win32" or (sys_platform == "linux" and platform_machine == "x86_64")

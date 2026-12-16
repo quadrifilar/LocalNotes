@@ -58,19 +58,6 @@ find_sys_python() {
     return 1
 }
 
-setup_onnx_gpu() {
-    # faster-whisper ставит CPU-only onnxruntime; на Linux с NVIDIA меняем на onnxruntime-gpu для GigaAM.
-    if [ "$(uname -s)" = "Linux" ] && command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
-        echo "=== Обнаружена NVIDIA GPU: включаю ONNX Runtime CUDA для GigaAM ==="
-        "$PYEXE" -m pip uninstall -y onnxruntime >/dev/null 2>&1 || true
-        if ! "$PYEXE" -m pip install --upgrade "onnxruntime-gpu[cuda,cudnn]>=1.19,<2" && \
-           ! "$PYEXE" -m pip install --upgrade "onnxruntime-gpu>=1.19,<2" nvidia-cuda-runtime-cu12 nvidia-cufft-cu12; then
-            echo "Предупреждение: не удалось поставить onnxruntime-gpu, возвращаю CPU onnxruntime."
-            "$PYEXE" -m pip install "onnxruntime>=1.19,<2"
-        fi
-    fi
-}
-
 if [ ! -x "$PYEXE" ]; then
     echo "=== Первый запуск: готовлю окружение Python ==="
     if SYS_PY="$(find_sys_python)"; then
@@ -83,18 +70,15 @@ if [ ! -x "$PYEXE" ]; then
     fi
     "$PYEXE" -m pip install --upgrade pip
     echo
-    echo "=== Ставлю зависимости (~1 ГБ с CUDA-рантаймом на Linux x86_64) ==="
+    echo "=== Ставлю базовые зависимости ==="
     "$PYEXE" -m pip install -r requirements.txt
-    setup_onnx_gpu
 fi
 
 if [ "${1:-}" = "--update" ]; then
     echo "=== Обновляю зависимости ==="
     "$PYEXE" -m pip install --upgrade -r requirements.txt
-    setup_onnx_gpu
+    "$PYEXE" -m app.installer --update-installed
 fi
-
-"$PYEXE" -m app.bootstrap || echo "Предупреждение: не удалось автоматически подготовить ffmpeg."
 
 PORT="${LOCALNOTES_PORT:-8420}"
 HOST="${LOCALNOTES_HOST:-127.0.0.1}"
